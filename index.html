@@ -2562,7 +2562,10 @@ const DIAG = DB.diag || {};           // 주제 도식
 const CIRC = '①②③④⑤⑥⑦⑧⑨⑩';
 const TYPE_NAME = { m: '객관식', o: 'OX', s: '주관식' };
 const TYPE_CLASS = { m: 't-m', o: 't-o', s: 't-s' };
-const KEY = { rec: 'gb_records_v1', wrong: 'gb_wrong_v1', name: 'gb_last_name', set: 'gb_settings_v1' };
+const KEY = { rec: 'gb_records_v1', wrong: 'gb_wrong_v1', name: 'gb_last_name', set: 'gb_settings_v1', outbox: 'gb_outbox_v1', ckey: 'gb_cloud_key' };
+/* 중앙 기록 저장소(선생님 구글 시트) 주소 — 비워 두면 자동 전송을 쓰지 않음 */
+const SYNC_URL = "https://script.google.com/macros/s/AKfycby9SHV_KT5s9jWhqMih9Bv-ilfHs8ei4l3300eL-U0gCF1M4UKPTFRmNwo8ES5AcP66/exec";
+const SYNC_ON = /^https:\/\//.test(SYNC_URL);
 
 /* ---------- 저장 ---------- */
 const store = {
@@ -2630,6 +2633,55 @@ function download(name, text, type) {
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove() }, 1500);
 }
 function stamp() { const d = new Date(); return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}` }
+
+/* ---------- 중앙 기록(구글 시트) ---------- */
+function cloudPost(body) {
+  return fetch(SYNC_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body), redirect: 'follow' })
+    .then(r => r.json());
+}
+function outbox() { return store.get(KEY.outbox, []) }
+let flushing = null;
+function flushOutbox() {
+  if (!SYNC_ON) return Promise.resolve({ ok: false, off: true });
+  if (flushing) return flushing;
+  flushing = (async () => {
+    let sentAll = true;
+    for (let guard = 0; guard < 20; guard++) {
+      const box = outbox();
+      if (!box.length) break;
+      const batch = box.slice(0, 20);
+      let res = null;
+      try { res = await cloudPost({ action: 'save', records: batch }) } catch (e) { res = null }
+      if (!res || !res.ok) { sentAll = false; break }
+      const sent = new Set(batch.map(b => b.id));
+      store.set(KEY.outbox, outbox().filter(r => !sent.has(r.id)));
+      const recs = getRecords(); let ch = false;
+      recs.forEach(r => { if (sent.has(r.id) && !r.synced) { r.synced = true; ch = true } });
+      if (ch) setRecords(recs);
+    }
+    return { ok: sentAll && !outbox().length };
+  })().finally(() => { flushing = null });
+  return flushing;
+}
+function cloudPayload(rec) {
+  const ws = rec.wrongs.map(wv);
+  const short = (q, v) => { if (!q) return String(v); if (q.t === 'm') return String(v).replace(/^([①-⑩](?:,\s*[①-⑩])*).*$/, '$1'); return String(v) };
+  const lines = ws.slice(0, 20).map((w, i) => { const q = QMAP.get(w.qid); const t = w.q.replace(/\s+/g, ' '); return `${i + 1}. ${t.length > 40 ? t.slice(0, 40) + '…' : t} (학생: ${short(q, w.my)} / 정답: ${short(q, w.ans)})` });
+  if (ws.length > 20) lines.push(`…외 ${ws.length - 20}개`);
+  return Object.assign({}, rec, { wsum: lines.join('\n'), dateText: fmtDate(rec.date) });
+}
+function queueCloud(rec) {
+  if (!SYNC_ON) return;
+  const box = outbox(); box.push(cloudPayload(rec)); store.set(KEY.outbox, box);
+}
+function syncStatusEl() {
+  if (!SYNC_ON) return null;
+  return h('div', { id: 'syncstat', class: 'muted small', style: 'margin-top:6px' }, '☁️ 선생님께 저장하는 중…');
+}
+function showSync(r) {
+  const el = document.getElementById('syncstat'); if (!el) return;
+  el.textContent = r && r.ok ? '☁️ 선생님께 자동으로 저장했어요' : '📶 인터넷이 연결되면 선생님께 자동으로 보내요';
+}
 
 /* ---------- 주관식 채점 ---------- */
 function norm(s) {
@@ -2960,7 +3012,9 @@ function finishQuiz() {
     wrongNow.forEach(a => { const e = mine[a.i] || (mine[a.i] = { n: 0 }); e.n++; e.last = rec.date });
     setWrongAll(w);
   }
+  queueCloud(rec);
   renderResult(rec);
+  if (SYNC_ON) flushOutbox().then(showSync);
 }
 // 틀린 문제 한 줄을 화면용 글로(예전 기록 모양도 읽음)
 function wv(w) {
@@ -3016,13 +3070,14 @@ function renderResult(rec) {
         h('div', { class: 'kpi g' }, h('b', null, rec.correct), h('span', null, '맞힌 문제')),
         h('div', { class: 'kpi r' }, h('b', null, rec.wrong), h('span', null, '틀린 문제'))),
       h('div', { class: 'muted', style: 'margin-top:10px' }, `정답률 ${rec.rate}% · ${rec.mode} · ${fmtDate(rec.date)}`),
+      syncStatusEl(),
       rec.selfGraded ? h('div', { class: 'muted small' }, `스스로 채점한 주관식 ${rec.selfGraded}문제`) : null),
     h('div', { class: 'card' }, h('h3', null, '유형별 정답률'), rates),
     h('div', { class: 'card' }, h('h3', null, `틀린 문제 (${rec.wrongs.length})`), wl),
     h('div', { class: 'stack' },
       rec.wrongs.length ? h('button', { class: 'btn btn-g', onclick: () => startQuiz(shuffle(rec.wrongs.map(w => w.qid)), { kind: 'retry', type: z.type }) }, '🔁 틀린 문제 다시 풀기') : null,
       h('button', { class: 'btn btn-o', onclick: () => startQuiz(shuffle(z.ids), { kind: 'again', type: z.type }) }, '↩️ 같은 문제 전체 다시 풀기'),
-      h('button', { class: 'btn btn-o', onclick: () => sendRecords([rec], rec.name, resultText(rec)) }, '📤 선생님께 결과 보내기'),
+      h('button', { class: 'btn btn-o', onclick: () => sendRecords([rec], rec.name, resultText(rec)) }, SYNC_ON ? '📤 결과 공유하기 (카톡 등)' : '📤 선생님께 결과 보내기'),
       h('button', { class: 'btn btn-o', onclick: () => goHome(true) }, '🏠 처음으로 (새 문제 시작)')));
 }
 
@@ -3059,7 +3114,8 @@ function renderHistory() {
     homeBar(),
     h('div', { class: 'card' }, h('h2', null, `📊 ${name}님의 기록`), h('p', { class: 'muted' }, `퀴즈 ${recs.length}번 · 이 기기에 저장된 기록이에요.`)),
     h('div', { class: 'card' }, tb),
-    recs.length ? h('div', { class: 'card stack' }, h('h3', null, '선생님께 기록 보내기'), h('p', { class: 'muted small' }, '기록은 이 휴대폰에만 있어요. 아래 버튼을 누르면 카카오톡 등으로 기록 파일을 보낼 수 있어요. 선생님은 받은 파일을 선생님 페이지 [백업·가져오기]에서 한꺼번에 불러와요.'),
+    recs.length ? h('div', { class: 'card stack' }, h('h3', null, SYNC_ON ? '선생님께 보낸 기록' : '선생님께 기록 보내기'),
+      h('p', { class: 'muted small' }, SYNC_ON ? `퀴즈를 끝내면 선생님께 자동으로 저장돼요. (보낸 기록 ${recs.filter(r => r.synced).length}개${outbox().length ? ` · 아직 못 보낸 기록 ${outbox().length}개는 인터넷이 연결되면 보내요` : ''}) 필요하면 아래 버튼으로 기록 파일을 따로 보낼 수도 있어요.` : '기록은 이 휴대폰에만 있어요. 아래 버튼을 누르면 카카오톡 등으로 기록 파일을 보낼 수 있어요. 선생님은 받은 파일을 선생님 페이지 [백업·가져오기]에서 한꺼번에 불러와요.'),
       h('button', { class: 'btn btn-p', onclick: () => sendRecords(recs, name, `[안전 골든벨 연습] ${name} 기록 ${recs.length}회`) }, '📤 내 기록 보내기 (카톡 등)'),
       h('button', { class: 'btn btn-o', onclick: () => { const f = recordFile(recs, name); download(f.name, f.text, 'text/plain') } }, '💾 기록 파일로 저장')) : null,
     h('button', { class: 'btn btn-o', onclick: () => goHome(true) }, '🏠 처음으로'));
@@ -3067,14 +3123,59 @@ function renderHistory() {
 
 /* ---------- 선생님(관리자) ---------- */
 let adminTab = 'stu', adminStu = null;
+const cloud = { recs: null, err: '', loading: false, at: '', view: SYNC_ON ? 'cloud' : 'local' };
+function cloudKey() { return store.get(KEY.ckey, '') }
+function useCloud() { return SYNC_ON && cloud.view === 'cloud' }
+function aRecs() { return useCloud() ? (cloud.recs || []) : getRecords() }
+function aWrongAll() {
+  if (!useCloud()) return getWrongAll();
+  const m = {};
+  (cloud.recs || []).forEach(r => { const mm = m[r.name] || (m[r.name] = {}); (r.wrongs || []).forEach(w => { const e = mm[w.qid] || (mm[w.qid] = { n: 0, last: '' }); e.n++; if (r.date > e.last) e.last = r.date }) });
+  return m;
+}
+async function cloudLoad() {
+  cloud.loading = true; cloud.err = '';
+  try {
+    const res = await cloudPost({ action: 'list', key: cloudKey() });
+    if (res && res.ok) { cloud.recs = res.records || []; cloud.at = new Date().toISOString() }
+    else { cloud.recs = null; cloud.err = res && res.error === 'unauthorized' ? '선생님 열쇠가 맞지 않아요.' : '중앙 기록을 불러오지 못했어요.' }
+  } catch (e) { cloud.recs = null; cloud.err = '인터넷 연결을 확인해 주세요. (중앙 기록을 불러오지 못했어요)' }
+  cloud.loading = false;
+}
+async function cloudDel(q, msg) {
+  if (await modal(msg + '\n구글 시트(중앙 기록)에서 지워지고 되돌릴 수 없어요.', [{ t: '취소', cls: 'btn-o' }, { t: '지우기', cls: 'btn-r' }]) !== 1) return;
+  try { const res = await cloudPost(Object.assign({ action: 'delete', key: cloudKey() }, q)); if (!res || !res.ok) { toast('지우지 못했어요. 열쇠·인터넷을 확인해 주세요.'); return } } catch (e) { toast('지우지 못했어요. 인터넷을 확인해 주세요.'); return }
+  await cloudLoad(); renderAdmin();
+}
+function cloudBar() {
+  if (!SYNC_ON) return null;
+  if (cloud.view === 'local') return h('div', { class: 'card' }, h('div', { class: 'rh' }, h('b', null, '📱 이 기기에 저장된 기록을 보는 중'), h('button', { class: 'btn btn-p btn-s', onclick: () => { cloud.view = 'cloud'; adminStu = null; renderAdmin() } }, '☁️ 중앙 기록 보기')));
+  if (!cloudKey() || cloud.err === '선생님 열쇠가 맞지 않아요.') {
+    const inp = h('input', { class: 'inp', type: 'password', placeholder: '선생님 열쇠 (gb-로 시작)', autocomplete: 'off' });
+    const go = async () => { const v = inp.value.trim(); if (!v) return; store.set(KEY.ckey, v); await cloudLoad(); renderAdmin() };
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') go() });
+    return h('div', { class: 'card stack' }, h('h3', null, '☁️ 중앙 기록(구글 시트) 연결'),
+      h('p', { class: 'muted small' }, '학생들이 퀴즈를 끝내면 결과가 선생님 구글 시트에 자동으로 모여요. 선생님 열쇠를 한 번 넣으면 이 기기에 기억해요.'),
+      cloud.err ? h('div', { class: 'warn' }, cloud.err) : null, inp,
+      h('div', { class: 'row' }, h('button', { class: 'btn btn-p', onclick: go }, '연결하기'), h('button', { class: 'btn btn-o', onclick: () => { cloud.view = 'local'; renderAdmin() } }, '이 기기 기록 보기')));
+  }
+  if (cloud.recs === null && !cloud.loading && !cloud.err) { cloudLoad().then(renderAdmin) }
+  return h('div', { class: 'card' },
+    h('div', { class: 'rh' },
+      h('div', null, h('b', null, '☁️ 중앙 기록(구글 시트)'), h('div', { class: 'muted small' }, cloud.loading || cloud.recs === null ? (cloud.err || '불러오는 중…') : `기록 ${cloud.recs.length}건 · ${fmtDate(cloud.at)} 기준`)),
+      h('div', { class: 'row', style: 'flex:0 0 auto;gap:6px' },
+        h('button', { class: 'btn btn-o btn-s', onclick: async () => { cloud.recs = null; renderAdmin(); await cloudLoad(); renderAdmin() } }, '🔄 새로고침'),
+        h('button', { class: 'btn btn-o btn-s', onclick: () => { cloud.view = 'local'; adminStu = null; renderAdmin() } }, '📱 이 기기'))),
+    cloud.err ? h('div', { class: 'warn' }, cloud.err, ' ', h('button', { class: 'linkbtn', onclick: () => { store.set(KEY.ckey, ''); cloud.err = ''; renderAdmin() } }, '열쇠 다시 넣기')) : null);
+}
 function adminOK() { try { return sessionStorage.getItem('gb_admin') === '1' } catch (e) { return false } }
 function renderAdmin() {
   if (!adminOK()) return renderAdminLogin();
   const tabs = [['stu', '학생 기록'], ['backup', '백업·가져오기'], ['qr', 'QR코드'], ['bank', '문제은행']];
-  const head = h('div', { class: 'admin-top' }, h('h1', null, '👩‍🏫 선생님 페이지'), h('div', { class: 'muted small' }, '이 기기(브라우저)에 저장된 학생 기록을 봅니다.'));
+  const head = h('div', { class: 'admin-top' }, h('h1', null, '👩‍🏫 선생님 페이지'), h('div', { class: 'muted small' }, useCloud() ? '학생들이 보낸 중앙 기록(구글 시트)을 봅니다.' : '이 기기(브라우저)에 저장된 학생 기록을 봅니다.'));
   const tabbar = h('div', { class: 'tabs', role: 'tablist' }, tabs.map(([v, t]) => h('button', { role: 'tab', 'aria-selected': String(adminTab === v), onclick: () => { adminTab = v; adminStu = null; renderAdmin() } }, t)));
   let body;
-  if (adminTab === 'stu') body = adminStudents();
+  if (adminTab === 'stu') body = h('div', null, cloudBar(), (useCloud() && (cloud.recs === null)) ? null : adminStudents());
   else if (adminTab === 'backup') body = adminBackup();
   else if (adminTab === 'qr') body = adminQR();
   else body = adminBank();
@@ -3093,29 +3194,30 @@ function renderAdminLogin() {
   setTimeout(() => inp.focus(), 50);
 }
 function studentsSummary() {
-  const recs = getRecords(); const m = new Map();
+  const recs = aRecs(); const m = new Map();
   recs.forEach(r => { const s = m.get(r.name) || { name: r.name, n: 0, sumRate: 0, best: 0, last: '', q: 0, c: 0 }; s.n++; s.sumRate += r.rate; s.best = Math.max(s.best, r.score); s.q += r.total; s.c += r.correct; if (r.date > s.last) s.last = r.date; m.set(r.name, s) });
-  const w = getWrongAll(); Object.keys(w).forEach(n => { if (!m.has(n)) m.set(n, { name: n, n: 0, sumRate: 0, best: 0, last: '', q: 0, c: 0 }) });
+  const w = aWrongAll(); Object.keys(w).forEach(n => { if (!m.has(n) && Object.keys(w[n] || {}).length) m.set(n, { name: n, n: 0, sumRate: 0, best: 0, last: '', q: 0, c: 0 }) });
   return [...m.values()].sort((a, b) => String(b.last).localeCompare(String(a.last)));
 }
 function adminStudents() {
   if (adminStu !== null) return adminOneStudent(adminStu);
   const list = studentsSummary();
   const box = h('div', { class: 'card' }, h('h3', null, `학생 ${list.length}명`));
-  if (!list.length) box.appendChild(h('p', { class: 'muted' }, '아직 이 기기에 저장된 기록이 없어요. 학생이 보낸 기록 파일은 [백업·가져오기]에서 불러올 수 있어요.'));
+  if (!list.length) box.appendChild(h('p', { class: 'muted' }, useCloud() ? '아직 중앙 기록이 없어요. 학생이 퀴즈를 끝내면 자동으로 여기에 모여요.' : '아직 이 기기에 저장된 기록이 없어요. 학생이 보낸 기록 파일은 [백업·가져오기]에서 불러올 수 있어요.'));
   list.forEach(s => box.appendChild(h('button', { class: 'stu', onclick: () => { adminStu = s.name; renderAdmin() } },
     h('div', null, h('b', null, s.name), h('div', { class: 'muted small' }, s.n ? `퀴즈 ${s.n}번 · 최근 ${fmtDate(s.last)}` : '퀴즈 기록 없음(오답 노트만 있음)')),
     h('div', { style: 'text-align:right' }, h('div', { style: 'font-weight:900;font-size:20px;color:#1F55C8' }, s.q ? pct(s.c, s.q) + '%' : '-'), h('div', { class: 'muted small' }, `최고 ${s.best}점`)))));
   if (list.length) box.appendChild(h('button', { class: 'btn btn-r', style: 'margin-top:8px', onclick: async () => {
+    if (useCloud()) { cloudDel({ all: true }, '중앙 기록을 모두 지울까요?'); return }
     if (await modal('이 기기의 모든 학생 기록과 오답 노트를 지울까요?\n지운 기록은 되돌릴 수 없어요.', [{ t: '취소', cls: 'btn-o' }, { t: '모두 지우기', cls: 'btn-r' }]) !== 1) return;
     setRecords([]); setWrongAll({}); renderAdmin();
   } }, '🗑️ 전체 기록 지우기'));
   return box;
 }
 function adminOneStudent(name) {
-  const recs = getRecords().filter(r => r.name === name).sort((a, b) => b.date.localeCompare(a.date));
+  const recs = aRecs().filter(r => r.name === name).sort((a, b) => b.date.localeCompare(a.date));
   const tq = recs.reduce((s, r) => s + r.total, 0), tc = recs.reduce((s, r) => s + r.correct, 0);
-  const wrongNote = getWrongAll()[name] || {};
+  const wrongNote = aWrongAll()[name] || {};
   const card = h('div', { class: 'card' },
     h('button', { class: 'linkbtn', onclick: () => { adminStu = null; renderAdmin() } }, '← 학생 목록'),
     h('h2', null, name),
@@ -3136,6 +3238,7 @@ function adminOneStudent(name) {
     list.appendChild(h('div', { class: 'rec' },
       h('div', { class: 'rh' }, h('div', null, h('b', null, fmtDate(r.date)), h('span', { class: 'muted small' }, ` · ${r.mode}${r.stopped ? ' · 중간에 멈춤' : ''}`)),
         h('button', { class: 'btn btn-r btn-s', onclick: async () => {
+          if (useCloud()) { cloudDel({ id: r.id }, `${fmtDate(r.date)} 기록을 지울까요?`); return }
           if (await modal(`${fmtDate(r.date)} 기록을 지울까요?`, [{ t: '취소', cls: 'btn-o' }, { t: '지우기', cls: 'btn-r' }]) !== 1) return;
           setRecords(getRecords().filter(x => x.id !== r.id)); renderAdmin();
         } }, '지우기')),
@@ -3149,6 +3252,7 @@ function adminOneStudent(name) {
       h('div', { class: 'scroll' }, h('table', { class: 'tb', style: 'margin-top:6px' }, h('thead', null, h('tr', null, h('th', null, '횟수'), h('th', null, '문제'), h('th', null, '정답'))),
         h('tbody', null, wn.map(i => { const q = QMAP.get(i); return h('tr', null, h('td', { class: 'n' }, wrongNote[i].n), h('td', { style: 'white-space:pre-line' }, q.q), h('td', null, answerText(q))) }))))) : h('p', { class: 'muted small' }, '없음'));
   const del = h('button', { class: 'btn btn-r', onclick: async () => {
+    if (useCloud()) { adminStu = null; cloudDel({ name }, `${name} 학생의 중앙 기록을 모두 지울까요?`); return }
     if (await modal(`${name} 학생의 기록과 오답 노트를 모두 지울까요?`, [{ t: '취소', cls: 'btn-o' }, { t: '모두 지우기', cls: 'btn-r' }]) !== 1) return;
     setRecords(getRecords().filter(x => x.name !== name)); const w = getWrongAll(); delete w[name]; setWrongAll(w); adminStu = null; renderAdmin();
   } }, `🗑️ ${name} 학생 기록 모두 지우기`);
@@ -3187,9 +3291,9 @@ function adminBackup() {
   };
   const csv = () => {
     const rows = [['이름', '퀴즈 횟수', '푼 문제', '맞힌 문제', '전체 정답률(%)', '최고 점수', '최근 점수', '최근 날짜', '오답 노트 문제 수']];
-    const wn = getWrongAll();
+    const wn = aWrongAll();
     studentsSummary().forEach(s => {
-      const last = getRecords().filter(r => r.name === s.name).sort((a, b) => b.date.localeCompare(a.date))[0];
+      const last = aRecs().filter(r => r.name === s.name).sort((a, b) => b.date.localeCompare(a.date))[0];
       rows.push([s.name, s.n, s.q, s.c, s.q ? pct(s.c, s.q) : '', s.best, last ? last.score : '', last ? fmtDate(last.date) : '', Object.keys(wn[s.name] || {}).length]);
     });
     const text = '﻿' + rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\r\n');
@@ -3251,6 +3355,10 @@ function route() {
 }
 window.addEventListener('hashchange', route);
 route();
+if (SYNC_ON) {   // 못 보낸 기록이 있으면 열 때·인터넷이 다시 연결될 때 보냄
+  setTimeout(() => flushOutbox(), 1500);
+  window.addEventListener('online', () => flushOutbox());
+}
 </script>
 </body>
 </html>
