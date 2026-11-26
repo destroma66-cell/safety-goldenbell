@@ -76,7 +76,12 @@ label.lab{display:block;font-weight:800;margin:4px 0 8px;font-size:17px}
 .qtop .cnt{font-weight:900;font-size:18px;min-width:76px}
 .prog{flex:1;height:14px;background:#DFE7F7;border-radius:99px;overflow:hidden}
 .prog>i{display:block;height:100%;background:linear-gradient(90deg,var(--gold),#FFB020);border-radius:99px;transition:width .3s}
-.quit{background:none;border:0;color:var(--sub);font-size:15px;padding:6px 4px}
+.quit{background:#fff;border:2px solid var(--line);border-radius:999px;color:var(--blue-d);font-weight:800;font-size:14px;padding:5px 10px;white-space:nowrap}
+.topnav{display:flex;justify-content:flex-start;margin:0 0 10px}
+.homebtn{background:#fff;border:2px solid var(--line);border-radius:999px;color:var(--blue-d);font-weight:800;font-size:15px;padding:7px 14px}
+.namechips{display:flex;flex-wrap:wrap;gap:6px}
+.namechip{background:#fff;border:1.5px solid var(--line);border-radius:999px;padding:5px 12px;font-size:15px;font-weight:700}
+.namechip.on{background:var(--blue-l);border-color:var(--blue);color:var(--blue-d)}
 .score-mini{font-size:14px;color:var(--sub);margin-top:4px}
 .tags{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
 .tag{display:inline-block;border-radius:8px;padding:3px 9px;font-size:13px;font-weight:800}
@@ -2612,7 +2617,7 @@ function modal(msg, btns) {
   return new Promise(res => {
     const box = document.getElementById('modalbox'); box.innerHTML = '';
     box.appendChild(h('p', null, msg));
-    const row = h('div', { class: 'row' });
+    const row = h('div', { class: btns.length > 2 ? 'stack' : 'row' });
     btns.forEach((b, i) => row.appendChild(h('button', { class: 'btn ' + (b.cls || 'btn-o'), onclick: () => { document.getElementById('modal').classList.add('hide'); res(i) } }, b.t)));
     box.appendChild(row);
     document.getElementById('modal').classList.remove('hide');
@@ -2669,6 +2674,10 @@ function renderStart() {
   const info = want > avail ? h('div', { class: 'note' }, `이 유형은 ${avail}문제라서 ${avail}문제로 풀어요.`) : null;
   const err = h('div', { class: 'warn hide', id: 'err' });
   const wrongN = state.name ? Object.keys((getWrongAll()[state.name.trim()]) || {}).length : 0;
+  const wAll = getWrongAll();
+  const used = [...new Set([...getRecords().map(r => r.name), ...Object.keys(wAll).filter(n => Object.keys(wAll[n] || {}).length)])].filter(Boolean).sort((a, b) => a.localeCompare(b, 'ko'));
+  const nameChips = used.length ? h('div', null, h('div', { class: 'muted small', style: 'margin:2px 0 6px' }, '이 기기에서 쓴 이름 (눌러서 고르기)'),
+    h('div', { class: 'namechips' }, used.slice(0, 40).map(n => h('button', { type: 'button', class: 'namechip' + (n === state.name.trim() ? ' on' : ''), onclick: () => { state.name = n; store.set(KEY.name, n); renderStart() } }, n)))) : null;
   screen(
     h('div', { class: 'hero' },
       h('div', { class: 'bell', 'aria-hidden': 'true' }, '🔔'),
@@ -2680,7 +2689,7 @@ function renderStart() {
         h('span', { class: 'chip' }, `OX ${countOf('o')}`),
         h('span', { class: 'chip' }, `주관식 ${countOf('s')}`))),
     h('div', { class: 'card stack' },
-      h('label', { class: 'lab', for: 'nm' }, '① 내 이름'), nameInp,
+      h('label', { class: 'lab', for: 'nm' }, '① 내 이름'), nameInp, nameChips,
       h('label', { class: 'lab' }, '② 문제 종류'), typeSeg,
       h('label', { class: 'lab' }, '③ 문제 수'), cntSeg, info,
       h('div', { class: 'muted small' }, '🔀 문제 순서는 매번 섞여서 나와요.'), err),
@@ -2726,7 +2735,7 @@ function renderQuestion() {
     h('div', { class: 'bar' },
       h('div', { class: 'cnt' }, `${k} / ${n}`),
       h('div', { class: 'prog', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': String(n), 'aria-valuenow': String(k - 1) }, h('i', { style: `width:${(k - 1) / n * 100}%` })),
-      h('button', { class: 'quit', onclick: quitQuiz }, '그만')),
+      h('button', { class: 'quit', onclick: quitQuiz, 'aria-label': '처음 화면으로' }, '🏠 처음')),
     h('div', { class: 'score-mini' }, `${state.name}님 · 맞힌 문제 ${correctSoFar}개`));
   const body = h('div', { class: 'card' },
     h('div', { class: 'tags' }, h('span', { class: 'tag ' + TYPE_CLASS[q.t] }, TYPE_NAME[q.t]), h('span', { class: 'tag t-sec' }, secLabel(q))),
@@ -2844,13 +2853,30 @@ function next() {
 }
 async function quitQuiz() {
   const answered = quiz.answers.filter(Boolean).length;
-  const i = await modal(answered ? `여기까지 푼 ${answered}문제로 결과를 볼까요?` : '퀴즈를 그만할까요?', [{ t: '계속 풀기', cls: 'btn-p' }, { t: answered ? '결과 보기' : '그만하기', cls: 'btn-o' }]);
+  if (!answered) {
+    const i = await modal('퀴즈를 그만하고 처음 화면으로 갈까요?', [{ t: '계속 풀기', cls: 'btn-p' }, { t: '🏠 처음 화면으로', cls: 'btn-o' }]);
+    if (i === 1) goHome(true);
+    return;
+  }
+  const i = await modal(`지금까지 ${answered}문제를 풀었어요.\n어떻게 할까요?`, [
+    { t: '계속 풀기', cls: 'btn-p' },
+    { t: '📊 여기까지 결과 보고 저장하기', cls: 'btn-g' },
+    { t: '🏠 저장하지 않고 처음 화면으로', cls: 'btn-o' }]);
+  if (i === 2) { goHome(true); return }
   if (i !== 1) return;
-  if (!answered) { quiz = null; renderStart(); return }
   quiz.ids = quiz.ids.slice(0, quiz.answers.length).filter((_, k) => quiz.answers[k]);
   quiz.answers = quiz.answers.filter(Boolean);
   quiz.stopped = true;
   finishQuiz();
+}
+function goHome(force) {
+  if (!force && quiz && !quiz.done) { quitQuiz(); return }
+  quiz = null;
+  history.replaceState(null, '', location.pathname + location.search);
+  renderStart();
+}
+function homeBar() {
+  return h('div', { class: 'topnav' }, h('button', { class: 'homebtn', onclick: () => goHome(true) }, '🏠 처음으로'));
 }
 
 /* ---------- 쉽게 알아봐요 ---------- */
@@ -2923,22 +2949,63 @@ function finishQuiz() {
     mode: modeLabel(quiz), kind: quiz.kind, type: quiz.type,
     total: s.total, correct: s.correct, wrong: s.wrong, rate: s.rate, score: s.score, byType: s.by,
     selfGraded: quiz.answers.filter(a => a.self).length, stopped: !!quiz.stopped,
-    wrongs: quiz.answers.filter(a => !a.ok).map(a => { const q = QMAP.get(a.i); return { qid: a.i, type: a.t, q: q.q, my: myText(q, a.my), ans: answerText(q) } }),
-    selfList: quiz.answers.filter(a => a.self).map(a => { const q = QMAP.get(a.i); return { qid: a.i, q: q.q, my: myText(q, a.my), ans: answerText(q), ok: a.ok } }),
+    // 기록은 가볍게: 문항 번호와 학생 답만(문제·정답 글은 문제은행에서 다시 찾음)
+    wrongs: quiz.answers.filter(a => !a.ok).map(a => ({ qid: a.i, type: a.t, m: a.my })),
+    selfList: quiz.answers.filter(a => a.self).map(a => ({ qid: a.i, m: a.my, ok: a.ok })),
   };
   const all = getRecords(); all.push(rec); setRecords(all);
-  const w = getWrongAll(); const mine = w[rec.name] || (w[rec.name] = {});
-  quiz.answers.filter(a => !a.ok).forEach(a => { const e = mine[a.i] || (mine[a.i] = { n: 0 }); e.n++; e.last = rec.date });
-  setWrongAll(w);
+  const wrongNow = quiz.answers.filter(a => !a.ok);
+  if (wrongNow.length) {
+    const w = getWrongAll(); const mine = w[rec.name] || (w[rec.name] = {});
+    wrongNow.forEach(a => { const e = mine[a.i] || (mine[a.i] = { n: 0 }); e.n++; e.last = rec.date });
+    setWrongAll(w);
+  }
   renderResult(rec);
+}
+// 틀린 문제 한 줄을 화면용 글로(예전 기록 모양도 읽음)
+function wv(w) {
+  const q = QMAP.get(w.qid);
+  return {
+    qid: w.qid, type: w.type || (q && q.t),
+    q: w.q || (q ? q.q : '(문제은행에 없는 문제)'),
+    my: ('m' in w) ? (q ? myText(q, w.m) : String(w.m)) : (w.my || ''),
+    ans: w.ans || (q ? answerText(q) : ''), ok: w.ok,
+  };
+}
+function recordFile(recs, name) {
+  const wrong = {}; const all = getWrongAll();
+  [...new Set(recs.map(r => r.name))].forEach(n => { wrong[n] = all[n] || {} });
+  return { name: `골든벨기록_${name}_${stamp()}.txt`, text: JSON.stringify({ app: 'goldenbell', version: 2, exportedAt: new Date().toISOString(), records: recs, wrong }) };
+}
+function resultText(rec) {
+  const lines = [`[안전 골든벨 연습] ${rec.name}`, `${fmtDate(rec.date)} · ${rec.mode}`, `${rec.total}문제 중 ${rec.correct}개 맞힘 (${rec.score}점, 정답률 ${rec.rate}%)`];
+  const ws = rec.wrongs.map(wv);
+  if (ws.length) {
+    lines.push(`틀린 문제 ${ws.length}개:`);
+    ws.slice(0, 30).forEach((w, i) => { const t = w.q.replace(/\s+/g, ' '); lines.push(`${i + 1}. ${t.length > 40 ? t.slice(0, 40) + '…' : t} → 정답 ${w.ans}`) });
+    if (ws.length > 30) lines.push(`…외 ${ws.length - 30}개`);
+  }
+  return lines.join('\n');
+}
+// 카톡 등으로 보내기: 휴대폰은 공유창(기록 파일+요약 글), 안 되면 요약 글 복사, 그것도 안 되면 파일 저장
+async function sendRecords(recs, name, text) {
+  const f = recordFile(recs, name);
+  try {
+    const file = new File([f.text], f.name, { type: 'text/plain' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: '안전 골든벨 기록', text: text || '' }); return }
+    if (navigator.share && text) { await navigator.share({ title: '안전 골든벨 결과', text }); return }
+  } catch (e) { if (e && e.name === 'AbortError') return }
+  if (text && navigator.clipboard) { try { await navigator.clipboard.writeText(text); toast('결과를 복사했어요.\n카카오톡 등에 붙여 넣어 선생님께 보내세요.'); return } catch (e) { } }
+  download(f.name, f.text, 'text/plain');
 }
 function renderResult(rec) {
   const medal = rec.rate >= 90 ? '🏆' : rec.rate >= 70 ? '🥇' : rec.rate >= 50 ? '🥈' : '🌱';
   const msg = rec.rate >= 90 ? '골든벨 실력이에요!' : rec.rate >= 70 ? '아주 잘했어요!' : rec.rate >= 50 ? '조금만 더 하면 돼요!' : '틀린 문제를 다시 풀어 봐요!';
   const rates = ['m', 'o', 's'].filter(t => rec.byType[t].t).map(t => { const b = rec.byType[t]; const r = pct(b.c, b.t); return h('div', { class: 'rate-row' }, h('div', { class: 'nm' }, TYPE_NAME[t]), h('div', { class: 'pb' }, h('i', { style: `width:${r}%` })), h('div', { class: 'v' }, `${r}% (${b.c}/${b.t})`)) });
-  const wl = rec.wrongs.length ? h('ul', { class: 'wl' }, rec.wrongs.map(w => h('li', null, h('div', { class: 'meta' }, TYPE_NAME[w.type] || ''), h('div', { class: 'q' }, w.q), h('div', { class: 'a' }, '내 답: ', h('span', { class: 'm' }, w.my), ' → 정답: ', h('span', { class: 'c' }, w.ans))))) : h('p', { class: 'center' }, '틀린 문제가 없어요! 🎉');
+  const wl = rec.wrongs.length ? h('ul', { class: 'wl' }, rec.wrongs.map(wv).map(w => h('li', null, h('div', { class: 'meta' }, TYPE_NAME[w.type] || ''), h('div', { class: 'q' }, w.q), h('div', { class: 'a' }, '내 답: ', h('span', { class: 'm' }, w.my), ' → 정답: ', h('span', { class: 'c' }, w.ans))))) : h('p', { class: 'center' }, '틀린 문제가 없어요! 🎉');
   const z = quiz;
   screen(
+    homeBar(),
     h('div', { class: 'card big-score' },
       h('div', { class: 'medal' }, medal),
       h('div', { class: 'muted' }, `${rec.name}님의 점수`),
@@ -2955,7 +3022,8 @@ function renderResult(rec) {
     h('div', { class: 'stack' },
       rec.wrongs.length ? h('button', { class: 'btn btn-g', onclick: () => startQuiz(shuffle(rec.wrongs.map(w => w.qid)), { kind: 'retry', type: z.type }) }, '🔁 틀린 문제 다시 풀기') : null,
       h('button', { class: 'btn btn-o', onclick: () => startQuiz(shuffle(z.ids), { kind: 'again', type: z.type }) }, '↩️ 같은 문제 전체 다시 풀기'),
-      h('button', { class: 'btn btn-o', onclick: () => { quiz = null; renderStart() } }, '🆕 새 문제로 다시 시작')));
+      h('button', { class: 'btn btn-o', onclick: () => sendRecords([rec], rec.name, resultText(rec)) }, '📤 선생님께 결과 보내기'),
+      h('button', { class: 'btn btn-o', onclick: () => goHome(true) }, '🏠 처음으로 (새 문제 시작)')));
 }
 
 /* ---------- 오답 노트 ---------- */
@@ -2973,9 +3041,10 @@ function renderWrongNote() {
       (k.p || k.e) ? h('div', { class: 'small', style: 'margin-top:6px' }, '📌 ' + (k.p || k.e)) : null);
   })) : h('p', { class: 'center' }, '아직 틀린 문제가 없어요. 퀴즈를 풀어 봐요!');
   screen(
+    homeBar(),
     h('div', { class: 'card' }, h('h2', null, `📒 ${name}님의 오답 노트`), h('p', { class: 'muted' }, `틀린 적 있는 문제 ${ids.length}개 · 다시 맞혀도 노트에는 남아 있어요.`)),
     h('div', { class: 'card' }, list),
-    h('button', { class: 'btn btn-o', onclick: renderStart }, '← 처음으로'));
+    h('button', { class: 'btn btn-o', onclick: () => goHome(true) }, '🏠 처음으로'));
   if (ids.length) setDock(h('button', { class: 'btn btn-g', onclick: () => startQuiz(shuffle(ids), { kind: 'review', type: 'all' }) }, `✏️ 오답만 다시 풀기 (${ids.length}문제)`));
 }
 
@@ -2987,11 +3056,13 @@ function renderHistory() {
     h('thead', null, h('tr', null, ['날짜', '종류', '문제', '맞힘', '정답률', '점수'].map(t => h('th', null, t)))),
     h('tbody', null, recs.map(r => h('tr', null, h('td', null, fmtDate(r.date)), h('td', null, r.mode), h('td', { class: 'n' }, r.total), h('td', { class: 'n' }, r.correct), h('td', { class: 'n' }, r.rate + '%'), h('td', { class: 'n' }, r.score)))))) : h('p', { class: 'center' }, '아직 기록이 없어요.');
   screen(
+    homeBar(),
     h('div', { class: 'card' }, h('h2', null, `📊 ${name}님의 기록`), h('p', { class: 'muted' }, `퀴즈 ${recs.length}번 · 이 기기에 저장된 기록이에요.`)),
     h('div', { class: 'card' }, tb),
-    recs.length ? h('div', { class: 'card' }, h('h3', null, '선생님께 기록 보내기'), h('p', { class: 'muted small' }, '다른 기기의 기록은 자동으로 합쳐지지 않아요. 아래 버튼으로 기록 파일을 저장해 선생님께 보내면, 선생님 페이지에서 가져올 수 있어요.'),
-      h('button', { class: 'btn btn-o', onclick: () => { const w = {}; w[name] = getWrongAll()[name] || {}; download(`골든벨기록_${name}_${stamp()}.json`, JSON.stringify({ app: 'goldenbell', version: 1, exportedAt: new Date().toISOString(), records: recs, wrong: w }, null, 1)) } }, '💾 내 기록 파일 저장')) : null,
-    h('button', { class: 'btn btn-o', onclick: renderStart }, '← 처음으로'));
+    recs.length ? h('div', { class: 'card stack' }, h('h3', null, '선생님께 기록 보내기'), h('p', { class: 'muted small' }, '기록은 이 휴대폰에만 있어요. 아래 버튼을 누르면 카카오톡 등으로 기록 파일을 보낼 수 있어요. 선생님은 받은 파일을 선생님 페이지 [백업·가져오기]에서 한꺼번에 불러와요.'),
+      h('button', { class: 'btn btn-p', onclick: () => sendRecords(recs, name, `[안전 골든벨 연습] ${name} 기록 ${recs.length}회`) }, '📤 내 기록 보내기 (카톡 등)'),
+      h('button', { class: 'btn btn-o', onclick: () => { const f = recordFile(recs, name); download(f.name, f.text, 'text/plain') } }, '💾 기록 파일로 저장')) : null,
+    h('button', { class: 'btn btn-o', onclick: () => goHome(true) }, '🏠 처음으로'));
 }
 
 /* ---------- 선생님(관리자) ---------- */
@@ -3008,7 +3079,7 @@ function renderAdmin() {
   else if (adminTab === 'qr') body = adminQR();
   else body = adminBank();
   screen(head, tabbar, body, h('div', { class: 'row', style: 'margin-top:10px' },
-    h('button', { class: 'btn btn-o', onclick: () => { history.replaceState(null, '', location.pathname + location.search); renderStart() } }, '← 학생 화면'),
+    h('button', { class: 'btn btn-o', onclick: () => goHome(true) }, '🏠 학생 첫 화면'),
     h('button', { class: 'btn btn-o', onclick: () => { try { sessionStorage.removeItem('gb_admin') } catch (e) { } renderAdminLogin() } }, '🔒 잠그기')));
 }
 function renderAdminLogin() {
@@ -3018,7 +3089,7 @@ function renderAdminLogin() {
   inp.addEventListener('keydown', e => { if (e.key === 'Enter') go() });
   screen(h('div', { class: 'admin-top' }, h('h1', null, '👩‍🏫 선생님 페이지'), h('div', { class: 'muted small' }, '학생 기록 확인·삭제·백업, QR코드 만들기')),
     h('div', { class: 'card stack' }, h('label', { class: 'lab', for: 'pw' }, '관리자 비밀번호'), inp, err, h('button', { class: 'btn btn-p', onclick: go }, '들어가기')),
-    h('button', { class: 'btn btn-o', onclick: () => { history.replaceState(null, '', location.pathname + location.search); renderStart() } }, '← 학생 화면'));
+    h('button', { class: 'btn btn-o', onclick: () => goHome(true) }, '🏠 학생 첫 화면'));
   setTimeout(() => inp.focus(), 50);
 }
 function studentsSummary() {
@@ -3058,10 +3129,10 @@ function adminOneStudent(name) {
     const det = h('details', null, h('summary', { style: 'cursor:pointer;font-weight:800;margin-top:6px' }, `틀린 문제 ${r.wrongs.length}개 보기`),
       r.wrongs.length ? h('div', { class: 'scroll' }, h('table', { class: 'tb', style: 'margin-top:6px' },
         h('thead', null, h('tr', null, h('th', null, '문제'), h('th', null, '학생 답'), h('th', null, '정답'))),
-        h('tbody', null, r.wrongs.map(w => h('tr', null, h('td', { style: 'white-space:pre-line' }, w.q), h('td', { style: 'color:#E5484D;font-weight:700' }, w.my), h('td', { style: 'color:#1F9D55;font-weight:700' }, w.ans)))))) : h('p', { class: 'muted small' }, '없음'),
+        h('tbody', null, r.wrongs.map(wv).map(w => h('tr', null, h('td', { style: 'white-space:pre-line' }, w.q), h('td', { style: 'color:#E5484D;font-weight:700' }, w.my), h('td', { style: 'color:#1F9D55;font-weight:700' }, w.ans)))))) : h('p', { class: 'muted small' }, '없음'),
       (r.selfList && r.selfList.length) ? h('div', { style: 'margin-top:8px' }, h('div', { class: 'small', style: 'font-weight:800' }, `스스로 채점한 주관식 ${r.selfList.length}개`),
         h('div', { class: 'scroll' }, h('table', { class: 'tb' }, h('thead', null, h('tr', null, h('th', null, '문제'), h('th', null, '학생 답'), h('th', null, '정답'), h('th', null, '판정'))),
-          h('tbody', null, r.selfList.map(w => h('tr', null, h('td', { style: 'white-space:pre-line' }, w.q), h('td', null, w.my), h('td', null, w.ans), h('td', null, w.ok ? '맞음' : '틀림'))))))) : null);
+          h('tbody', null, r.selfList.map(wv).map(w => h('tr', null, h('td', { style: 'white-space:pre-line' }, w.q), h('td', null, w.my), h('td', null, w.ans), h('td', null, w.ok ? '맞음' : '틀림'))))))) : null);
     list.appendChild(h('div', { class: 'rec' },
       h('div', { class: 'rh' }, h('div', null, h('b', null, fmtDate(r.date)), h('span', { class: 'muted small' }, ` · ${r.mode}${r.stopped ? ' · 중간에 멈춤' : ''}`)),
         h('button', { class: 'btn btn-r btn-s', onclick: async () => {
@@ -3084,33 +3155,52 @@ function adminOneStudent(name) {
   return h('div', null, card, list, wcard, del);
 }
 function adminBackup() {
-  const file = h('input', { type: 'file', accept: '.json,application/json', class: 'inp', style: 'padding:12px' });
+  const file = h('input', { type: 'file', accept: '.json,.txt,application/json,text/plain', multiple: true, class: 'inp', style: 'padding:12px' });
   const msg = h('div', { class: 'note hide' });
+  const say = (t) => { msg.textContent = t; msg.classList.remove('hide') };
   const doImport = async (replace) => {
-    const f = file.files && file.files[0];
-    if (!f) { msg.textContent = '먼저 JSON 파일을 고르세요.'; msg.classList.remove('hide'); return }
-    let data; try { data = JSON.parse(await f.text()) } catch (e) { msg.textContent = 'JSON 파일을 읽지 못했어요.'; msg.classList.remove('hide'); return }
-    if (!data || data.app !== 'goldenbell' || !Array.isArray(data.records)) { msg.textContent = '이 사이트에서 저장한 기록 파일이 아니에요.'; msg.classList.remove('hide'); return }
-    const ok = data.records.filter(r => r && r.id && r.name && r.date && typeof r.total === 'number');
+    const fs = [...(file.files || [])];
+    if (!fs.length) { say('먼저 기록 파일을 고르세요. (여러 개를 한꺼번에 골라도 돼요)'); return }
+    const recs = [], wrongs = []; const bad = [];
+    for (const f of fs) {
+      let data; try { data = JSON.parse(await f.text()) } catch (e) { bad.push(f.name); continue }
+      if (!data || data.app !== 'goldenbell' || !Array.isArray(data.records)) { bad.push(f.name); continue }
+      recs.push(...data.records.filter(r => r && r.id && r.name && r.date && typeof r.total === 'number'));
+      wrongs.push(data.wrong || {});
+    }
+    if (!recs.length && !wrongs.length) { say('읽을 수 있는 기록 파일이 없어요.' + (bad.length ? ` (읽지 못한 파일 ${bad.length}개)` : '')); return }
+    const mergeWrong = (w, inw) => Object.keys(inw).forEach(n => { const mine = w[n] || (w[n] = {}); Object.keys(inw[n] || {}).forEach(id => { const a = mine[id], b = inw[n][id]; if (!a) mine[id] = b; else { a.n = Math.max(a.n || 0, b.n || 0); if ((b.last || '') > (a.last || '')) a.last = b.last } }) });
     if (replace) {
-      if (await modal('지금 기기의 기록을 지우고 파일 기록으로 바꿀까요?', [{ t: '취소', cls: 'btn-o' }, { t: '바꾸기', cls: 'btn-r' }]) !== 1) return;
-      setRecords(ok); setWrongAll(data.wrong || {});
-      msg.textContent = `기록 ${ok.length}개로 바꿨어요.`;
+      if (await modal(`지금 기기의 기록을 지우고 파일 ${fs.length - bad.length}개의 기록으로 바꿀까요?`, [{ t: '취소', cls: 'btn-o' }, { t: '바꾸기', cls: 'btn-r' }]) !== 1) return;
+      const seen = new Set(); const uniq = recs.filter(r => !seen.has(r.id) && seen.add(r.id));
+      const w = {}; wrongs.forEach(x => mergeWrong(w, x));
+      setRecords(uniq); setWrongAll(w);
+      say(`기록 ${uniq.length}개로 바꿨어요.` + (bad.length ? ` 읽지 못한 파일 ${bad.length}개: ${bad.join(', ')}` : ''));
     } else {
       const cur = getRecords(); const have = new Set(cur.map(r => r.id)); let add = 0;
-      ok.forEach(r => { if (!have.has(r.id)) { cur.push(r); add++ } }); setRecords(cur);
-      const w = getWrongAll(); const inw = data.wrong || {};
-      Object.keys(inw).forEach(n => { const mine = w[n] || (w[n] = {}); Object.keys(inw[n] || {}).forEach(id => { const a = mine[id], b = inw[n][id]; if (!a) mine[id] = b; else { a.n = Math.max(a.n || 0, b.n || 0); if ((b.last || '') > (a.last || '')) a.last = b.last } }) });
-      setWrongAll(w);
-      msg.textContent = `새 기록 ${add}개를 합쳤어요. (이미 있던 ${ok.length - add}개는 건너뜀)`;
+      recs.forEach(r => { if (!have.has(r.id)) { cur.push(r); have.add(r.id); add++ } }); setRecords(cur);
+      const w = getWrongAll(); wrongs.forEach(x => mergeWrong(w, x)); setWrongAll(w);
+      const names = new Set(recs.map(r => r.name));
+      say(`파일 ${fs.length - bad.length}개에서 학생 ${names.size}명, 새 기록 ${add}개를 합쳤어요. (이미 있던 ${recs.length - add}개는 건너뜀)` + (bad.length ? ` 읽지 못한 파일 ${bad.length}개: ${bad.join(', ')}` : ''));
     }
-    msg.classList.remove('hide');
+    file.value = '';
+  };
+  const csv = () => {
+    const rows = [['이름', '퀴즈 횟수', '푼 문제', '맞힌 문제', '전체 정답률(%)', '최고 점수', '최근 점수', '최근 날짜', '오답 노트 문제 수']];
+    const wn = getWrongAll();
+    studentsSummary().forEach(s => {
+      const last = getRecords().filter(r => r.name === s.name).sort((a, b) => b.date.localeCompare(a.date))[0];
+      rows.push([s.name, s.n, s.q, s.c, s.q ? pct(s.c, s.q) : '', s.best, last ? last.score : '', last ? fmtDate(last.date) : '', Object.keys(wn[s.name] || {}).length]);
+    });
+    const text = '﻿' + rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\r\n');
+    download(`골든벨_학생별요약_${stamp()}.csv`, text, 'text/csv');
   };
   return h('div', null,
-    h('div', { class: 'card stack' }, h('h3', null, '전체 기록 내보내기'), h('p', { class: 'muted small' }, '이 기기의 모든 학생 기록과 오답 노트를 JSON 파일로 저장해요.'),
-      h('button', { class: 'btn btn-p', onclick: () => download(`골든벨기록_전체_${stamp()}.json`, JSON.stringify({ app: 'goldenbell', version: 1, exportedAt: new Date().toISOString(), records: getRecords(), wrong: getWrongAll() }, null, 1)) }, '💾 JSON 파일로 내보내기')),
-    h('div', { class: 'card stack' }, h('h3', null, '기록 가져오기(복원)'), h('p', { class: 'muted small' }, '내보낸 파일이나 학생이 보낸 기록 파일을 불러와요. [합치기]는 지금 기록에 더하고, [바꾸기]는 지금 기록을 지우고 파일 기록으로 바꿔요.'),
-      file, h('div', { class: 'row' }, h('button', { class: 'btn btn-p', onclick: () => doImport(false) }, '➕ 합치기'), h('button', { class: 'btn btn-r', onclick: () => doImport(true) }, '♻️ 바꾸기')), msg));
+    h('div', { class: 'card stack' }, h('h3', null, '학생 기록 모으기'), h('p', { class: 'muted small' }, '학생은 [내 기록 → 내 기록 보내기]로 카카오톡 등에 기록 파일을 보내요. 받은 파일(.txt)을 이 기기에 저장한 뒤 아래에서 여러 개를 한꺼번에 골라 [합치기]를 누르세요. 같은 기록은 한 번만 들어가요.'),
+      file, h('div', { class: 'row' }, h('button', { class: 'btn btn-p', onclick: () => doImport(false) }, '➕ 합치기'), h('button', { class: 'btn btn-r', onclick: () => doImport(true) }, '♻️ 바꾸기')), msg),
+    h('div', { class: 'card stack' }, h('h3', null, '내보내기'), h('p', { class: 'muted small' }, '학생별 요약은 엑셀에서 열리는 표(CSV)로, 전체 기록은 다시 불러올 수 있는 백업 파일로 저장해요.'),
+      h('button', { class: 'btn btn-p', onclick: csv }, '📄 학생별 요약 표(엑셀용 CSV)'),
+      h('button', { class: 'btn btn-o', onclick: () => download(`골든벨기록_전체_${stamp()}.json`, JSON.stringify({ app: 'goldenbell', version: 2, exportedAt: new Date().toISOString(), records: getRecords(), wrong: getWrongAll() })) }, '💾 전체 기록 백업(JSON)')));
 }
 function siteURL() { const u = location.href.split('#')[0]; return /^https?:/i.test(u) ? u : '' }
 function adminQR() {
@@ -3129,7 +3219,6 @@ function adminQR() {
     for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) ctx.fillRect((c + m) * cell, (r + m) * cell, cell, cell);
     out.appendChild(h('div', { style: 'font-weight:900;font-size:20px' }, '🔔 안전 골든벨 연습장'));
     out.appendChild(cv);
-    out.appendChild(h('div', { class: 'small', style: 'word-break:break-all;text-align:center' }, url));
     out.appendChild(h('div', { class: 'muted small' }, '휴대폰 카메라로 찍으면 바로 열려요.'));
     out.appendChild(h('div', { class: 'row', style: 'width:100%' },
       h('button', { class: 'btn btn-p', onclick: () => { cv.toBlob(b => { const a = h('a', { href: URL.createObjectURL(b), download: 'QR_안전골든벨.png' }); document.body.appendChild(a); a.click(); setTimeout(() => a.remove(), 1000) }) } }, '⬇️ 그림 저장'),
